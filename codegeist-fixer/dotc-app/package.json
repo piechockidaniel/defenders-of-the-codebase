@@ -1,0 +1,12 @@
+{
+  "name": "defenders-of-the-codebase",
+  "version": "1.2.3",
+  "description": "Defenders of The Codebase Forge app for sandboxed vulnerability fixes",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test"
+  },
+  "private": true,
+  "license": "MIT"
+}

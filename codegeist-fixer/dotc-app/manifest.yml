@@ -1,0 +1,139 @@
+modules:
+  rovo:agent:
+    - key: dotc-app-hello-world-agent
+      name: Defenders of The Codebase
+      description: A security assistant that coordinates sandboxed vulnerability fixes with evidence and human approval.
+      prompt: >
+        You are Defenders of The Codebase, a security assistant for Forge developers. Use
+        hello-world-logger for logs. Use resolve-vulnerability only when the
+        issue key, repository, commit SHA, and finding are known. It submits
+        metadata to n8n for isolated analysis and a sandboxed repair runner.
+        Use get-vulnerability-job-status for a known job ID before describing
+        evidence. Use approve-vulnerability-job only after the user explicitly
+        chooses approve or reject. Never claim a fix is complete without a
+        verified patch, passing post-patch tests, and an explicit human decision.
+      conversationStarters:
+        - Log a message to Forge logs
+        - Resolve a vulnerability in this repository
+      actions:
+        - hello-world-logger
+        - resolve-vulnerability
+        - get-vulnerability-job-status
+        - approve-vulnerability-job
+  action:
+    - key: hello-world-logger
+      name: Log a message
+      function: messageLogger
+      actionVerb: GET
+      description: >
+        When a user asks to log a message, this action logs the message to the
+        Forge logs.
+      inputs:
+        message:
+          title: Message
+          type: string
+          required: true
+          description: |
+            "The message that the user has requested be logged to Forge logs"
+    - key: resolve-vulnerability
+      name: Start vulnerability resolution
+      function: startResolveJob
+      actionVerb: TRIGGER
+      description: >
+        Start a Defenders of The Codebase job for a known Jira issue, repository, commit SHA,
+        and vulnerability finding. The job runs in an isolated sandbox; this
+        action does not execute repository code in Forge.
+      inputs:
+        issueKey:
+          title: Jira issue key
+          type: string
+          required: true
+          description: The Jira issue tracking this vulnerability.
+        repository:
+          title: Repository
+          type: string
+          required: true
+          description: The repository URL or provider-qualified repository name.
+        commitSha:
+          title: Commit SHA
+          type: string
+          required: true
+          description: The immutable commit to analyze and patch.
+        finding:
+          title: Finding
+          type: string
+          required: true
+          description: A concise description of the vulnerability or risky pattern.
+        severity:
+          title: Severity
+          type: string
+          required: false
+          description: Optional severity such as critical, high, medium, or low.
+        filePath:
+          title: File path
+          type: string
+          required: false
+          description: Optional path reported by the scanner.
+        line:
+          title: Line
+          type: string
+          required: false
+          description: Optional source line reported by the scanner.
+    - key: get-vulnerability-job-status
+      name: Get vulnerability job status
+      function: getResolveJob
+      actionVerb: GET
+      description: >
+        Get the status and bounded evidence summary for a Defenders of The Codebase
+        job owned by the current Jira tenant and user.
+      inputs:
+        jobId:
+          title: Job ID
+          type: string
+          required: true
+          description: The job identifier returned when the resolution job was started.
+    - key: approve-vulnerability-job
+      name: Approve vulnerability resolution
+      function: approveResolveJob
+      actionVerb: TRIGGER
+      description: >
+        Record an explicit human approve or reject decision for a Defenders of The
+        Codebase job. Approval never merges or deploys code automatically.
+      inputs:
+        jobId:
+          title: Job ID
+          type: string
+          required: true
+          description: The job identifier awaiting human review.
+        decision:
+          title: Decision
+          type: string
+          required: true
+          description: Use approve or reject.
+  function:
+    - key: messageLogger
+      handler: index.messageLogger
+    - key: startResolveJob
+      handler: index.startResolveJob
+    - key: getResolveJob
+      handler: index.getResolveJob
+    - key: approveResolveJob
+      handler: index.approveResolveJob
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/6de28c7b-4f47-40ef-b44b-dab2ad086709
+
+remotes:
+  - key: n8n-orchestrator
+    baseUrl: https://interklub.biz:5678
+    operations:
+      - fetch
+
+permissions:
+  external:
+    fetch:
+      backend:
+        - remote: n8n-orchestrator
