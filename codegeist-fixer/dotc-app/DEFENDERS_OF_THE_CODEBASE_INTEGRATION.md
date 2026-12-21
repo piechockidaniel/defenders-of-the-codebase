@@ -28,9 +28,9 @@ Do not install this development app back onto the former personal Jira site.
 Set these in the Forge `development` environment after the n8n webhook exists:
 
 ```text
-N8N_WEBHOOK_URL=https://interklub.biz:5678/webhook/defenders-codebase/resolve
-N8N_STATUS_URL=https://interklub.biz:5678/webhook/defenders-codebase/status
-N8N_APPROVAL_URL=https://interklub.biz:5678/webhook/defenders-codebase/approve
+N8N_WEBHOOK_URL=https://n8n.interklub.biz/webhook/defenders-codebase/resolve
+N8N_STATUS_URL=https://n8n.interklub.biz/webhook/defenders-codebase/status
+N8N_APPROVAL_URL=https://n8n.interklub.biz/webhook/defenders-codebase/approve
 N8N_WEBHOOK_SECRET=<the same secret configured on the n8n webhook>
 ```
 
@@ -40,9 +40,9 @@ Use the Forge CLI variable mechanism for these values. Do not put them in
 For example, from the Forge app directory:
 
 ```powershell
-forge variables set --environment development N8N_WEBHOOK_URL "https://interklub.biz:5678/webhook/defenders-codebase/resolve"
-forge variables set --environment development N8N_STATUS_URL "https://interklub.biz:5678/webhook/defenders-codebase/status"
-forge variables set --environment development N8N_APPROVAL_URL "https://interklub.biz:5678/webhook/defenders-codebase/approve"
+forge variables set --environment development N8N_WEBHOOK_URL "https://n8n.interklub.biz/webhook/defenders-codebase/resolve"
+forge variables set --environment development N8N_STATUS_URL "https://n8n.interklub.biz/webhook/defenders-codebase/status"
+forge variables set --environment development N8N_APPROVAL_URL "https://n8n.interklub.biz/webhook/defenders-codebase/approve"
 $secret = Read-Host "Webhook secret" -AsSecureString
 # Use the CLI's encrypted stdin mode; do not echo the secret in the command line.
 $secretText = [System.Net.NetworkCredential]::new('', $secret).Password
@@ -314,3 +314,28 @@ record. The patch runner is not a license to run arbitrary commands supplied by
 the language model: it is a reviewed, repository-pinned fixture entry point
 executed inside the disposable sandbox. A missing runner produces a failed job
 with an explicit configuration message.
+
+## Project rules (Jira admin settings)
+
+Nothing about a customer's repositories is hardcoded in the app. A Jira
+administrator opens **Jira settings → Apps → Defenders of the Codebase
+settings** and adds one rule per project:
+
+| Field | Required | Default | Notes |
+| --- | --- | --- | --- |
+| Project key | yes | | e.g. `SECOPS` |
+| Trigger label | no | `defenders-run` | One Jira label |
+| Repository | yes | | HTTPS clone URL |
+| Commit SHA | yes | | 7 to 64 hex characters, pinned |
+| Destination branch | no | `main` | Stored for the pull request; the n8n contract defaults to `main` |
+| Default finding | no | issue summary | Plain data, at most 2000 characters |
+
+Adding the rule's trigger label to an issue in that project starts a job.
+Only a newly added label counts, and projects without a rule are ignored.
+The rule alone chooses the repository and commit; issue text is only the
+finding. Every read and write of the rules re-checks on the server that the
+caller has the Jira `ADMINISTER` permission. Rules are kept in Forge storage
+under `config:rules`.
+
+The Jira issue panel shows the issue's latest job, Approve and Reject while it
+awaits approval, and a Start job form prefilled from the project's rule.

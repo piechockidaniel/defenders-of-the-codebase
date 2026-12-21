@@ -240,10 +240,10 @@ and enforce a separate human approval step.
 Current development workflow:
 
 ```text
-https://interklub.biz:5678/workflow/7HOojjFsJ0LqLb7a
-POST https://interklub.biz:5678/webhook/defenders-codebase/resolve
-POST https://interklub.biz:5678/webhook/defenders-codebase/status
-POST https://interklub.biz:5678/webhook/defenders-codebase/approve
+https://n8n.interklub.biz/workflow/7HOojjFsJ0LqLb7a
+POST https://n8n.interklub.biz/webhook/defenders-codebase/resolve
+POST https://n8n.interklub.biz/webhook/defenders-codebase/status
+POST https://n8n.interklub.biz/webhook/defenders-codebase/approve
 ```
 
 The current development workflows perform these stages:

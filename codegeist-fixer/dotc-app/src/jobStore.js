@@ -15,6 +15,14 @@ export function setJobStoreForTests(replacement) {
   store = replacement;
 }
 
+export async function kvGet(key) {
+  return store.get(key);
+}
+
+export async function kvSet(key, value) {
+  return store.set(key, value);
+}
+
 export function jobKey(issueKey) {
   return `job:${String(issueKey).toUpperCase()}`;
 }
