@@ -1,4 +1,12 @@
 modules:
+  jira:issuePanel:
+    - key: defenders-panel
+      resource: panel
+      resolver:
+        function: panelResolver
+      render: native
+      title: Defenders of the Codebase
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
   trigger:
     - key: smartshelf-review-label
       function: smartShelfEvent
@@ -132,6 +140,11 @@ modules:
       handler: index.getResolveJob
     - key: approveResolveJob
       handler: index.approveResolveJob
+    - key: panelResolver
+      handler: resolver.handler
+resources:
+  - key: panel
+    path: src/frontend/index.jsx
 app:
   runtime:
     name: nodejs24.x
@@ -148,6 +161,7 @@ remotes:
 permissions:
   scopes:
     - read:jira-work
+    - storage:app
   external:
     fetch:
       backend:
