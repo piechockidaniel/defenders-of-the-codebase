@@ -1,1 +1,4 @@
 /.vs/
+
+# Local runtime output, logs and secrets
+runtime/
