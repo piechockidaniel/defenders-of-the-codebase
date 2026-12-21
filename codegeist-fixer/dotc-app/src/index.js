@@ -142,6 +142,7 @@ export async function lookupJob(payload, context = {}) {
   return {
     jobId: returnedJobId,
     status,
+    evidence: parseEvidence(responseBody, { evidenceUrl, patchSha256, patchBytes }),
     text: `Defenders of The Codebase job ${returnedJobId} is ${status}.${details ? ` ${details}` : ''}`,
   };
 }
@@ -213,6 +214,7 @@ function normalizeResolveInput(payload = {}, context = {}) {
     },
     source: context.jiraChange ? 'forge-jira-event' : 'forge-rovo-agent',
     ...(context.jiraChange && { jiraChange: context.jiraChange }),
+    ...(typeof context.rerun === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(context.rerun) && { rerun: context.rerun }),
   };
 
   if (input.branch && (!/^[A-Za-z0-9._/-]{1,255}$/.test(input.branch) || input.branch.includes('..'))) {
@@ -327,6 +329,8 @@ function buildIdempotencyKey(input) {
 
   if (input.branch) stableParts.push(`branch:${input.branch}`);
   if (input.jiraChange) stableParts.push(input.jiraChange);
+  // An explicit "Run again" gets its own key, so it never reuses an old job record.
+  if (input.rerun) stableParts.push(`rerun:${input.rerun}`);
   return createHash('sha256').update(stableParts.join('\u001f')).digest('hex');
 }
 
@@ -350,4 +354,39 @@ function requireRuntimeVariable(name) {
   }
 
   return normalized;
+}
+
+/**
+ * Turn the orchestrator's status record into labelled, bounded evidence for
+ * the issue panel. Only known fields are read; nothing else is passed on.
+ */
+export function parseEvidence(body = {}, known = {}) {
+  const raw = typeof body.resultSummary === 'string' ? body.resultSummary.split('; stdout=')[0] : '';
+  const fields = {};
+  for (const part of raw.split('; ')) {
+    const at = part.indexOf('=');
+    if (at > 0) fields[part.slice(0, at)] = part.slice(at + 1);
+  }
+  const stat = String(fields.patchStat || '');
+  const statMatch = stat.match(/(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?/);
+  const files = [...stat.matchAll(/(?:^|\s)([A-Za-z0-9._\/-]+) \|\s+\d+/g)].map((m) => m[1]).slice(0, 10);
+  const commit = /^[a-f0-9]{40}$/i.test(body.bitbucketCommitHash || '') ? body.bitbucketCommitHash : '';
+  const yesNo = (value) => (value === 'true' ? true : value === 'false' ? false : null);
+  const evidenceUrl = /^https:\/\//.test(known.evidenceUrl || '') ? known.evidenceUrl : '';
+  return {
+    fixer: fields.fixer === 'claude' ? 'Claude AI' : fields.fixer === 'script' ? 'Repository script (.defenders/fix.sh)' : '',
+    bugReproduced: fields.baselineTest === 'failed' ? true : fields.baselineTest === 'passed' ? false : null,
+    testsAfterFix: yesNo(fields.verificationOk),
+    files,
+    insertions: statMatch ? Number(statMatch[2] || 0) : null,
+    deletions: statMatch ? Number(statMatch[3] || 0) : null,
+    patchSha256: known.patchSha256 || '',
+    patchBytes: known.patchBytes || '',
+    commit,
+    branch: typeof body.bitbucketSourceBranch === 'string' ? body.bitbucketSourceBranch.slice(0, 255) : '',
+    pullRequestUrl: /^https:\/\/bitbucket\.org\//.test(body.pullRequestUrl || '') ? body.pullRequestUrl : '',
+    evidenceUrl,
+    error: typeof body.errorMessage === 'string' ? body.errorMessage.slice(0, 300) : '',
+    raw: raw.split('; ').filter((part) => !/^loom/i.test(part) && part).join('; ').slice(0, 1500),
+  };
 }

@@ -128,3 +128,35 @@ test('panel shows triage, comments once per status change, and asks before a sec
   assert.equal((await fixNow({ payload: {}, context })).needsConfirm, true);
   assert.equal(jobs.length, 1);
 });
+
+test('status evidence is parsed into labelled fields and loom data is hidden', async () => {
+  const { parseEvidence } = await import('../src/index.js');
+  const ev = parseEvidence({
+    resultSummary: 'fixer=claude; baselineTest=failed; ; verificationOk=true; loomAvailable=false; loomHitCount=0; patchStat=src/query.js | 9 ++++++---  1 file changed, 6 insertions(+), 3 deletions(-); exitCode=0; stdout=SECRET OUTPUT',
+    bitbucketCommitHash: '6a69684526b09105f07a80dd537f0e97c21d9e37',
+    bitbucketSourceBranch: 'defenders/x',
+    pullRequestUrl: 'https://evil.test/pr',
+  }, { evidenceUrl: 'https://n8n.example/exec/1', patchSha256: 'e'.repeat(64), patchBytes: '415' });
+  assert.equal(ev.fixer, 'Claude AI');
+  assert.equal(ev.bugReproduced, true);
+  assert.equal(ev.testsAfterFix, true);
+  assert.deepEqual(ev.files, ['src/query.js']);
+  assert.equal(ev.insertions, 6);
+  assert.equal(ev.deletions, 3);
+  assert.equal(ev.commit.slice(0, 7), '6a69684');
+  assert.equal(ev.pullRequestUrl, '');
+  assert.doesNotMatch(ev.raw, /loom|SECRET/i);
+});
+
+test('Run again sends a fresh idempotency key', async (t) => {
+  const { jobs } = setup(t, { jobStatus: 'failed' });
+  const panelCtx = { ...ctx, extension: { issue: { key: 'SEC-9' }, project: { key: 'SEC' } } };
+  await fixNow({ payload: {}, context: panelCtx });
+  const ask = await fixNow({ payload: {}, context: panelCtx });
+  assert.equal(ask.needsConfirm, true);
+  assert.match(ask.message, /Run again\?/);
+  await fixNow({ payload: { confirm: true }, context: panelCtx });
+  assert.equal(jobs.length, 2);
+  assert.notEqual(jobs[0].idempotencyKey, jobs[1].idempotencyKey);
+  assert.notEqual(jobs[0].requestId, jobs[1].requestId);
+});
