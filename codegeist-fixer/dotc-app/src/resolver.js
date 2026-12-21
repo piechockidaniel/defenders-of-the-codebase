@@ -2,6 +2,7 @@ import ResolverModule from '@forge/resolver';
 import { approveResolveJob } from './index.js';
 import { randomUUID } from 'node:crypto';
 import { loadJob, saveJob } from './jobStore.js';
+import { licenseProblem } from './license.js';
 import { findRule } from './rules.js';
 import { loadTriage, readIssue, refreshJob, startFromRule } from './flow.js';
 
@@ -28,6 +29,8 @@ async function run(fn) {
 export async function getJob({ context }) {
   return run(async () => {
     const issue = issueFrom(context);
+    const licenseMessage = licenseProblem(context);
+    if (licenseMessage) return { issueKey: issue.key, licenseMessage, repository: null, triage: null, job: null };
     const [rule, triage] = await Promise.all([
       findRule(issue.projectKey).catch(() => null),
       loadTriage(issue.key),

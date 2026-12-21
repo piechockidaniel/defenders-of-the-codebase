@@ -1,4 +1,5 @@
 import { lookupJob, orchestratorResolvesHead, submitJob } from './index.js';
+import { assertLicensed } from './license.js';
 import { kvGet, kvSet, loadJob, saveJob } from './jobStore.js';
 import { findRule } from './rules.js';
 
@@ -154,6 +155,7 @@ export async function startFromRule({ issue, finding, context, source, rerun }) 
 
 /** Rovo action triage-and-fix: the agent's classification, validated. */
 export async function triageAndFix(payload, context = {}) {
+  assertLicensed(context);
   const issueKey = requireIssueKey(payload?.issueKey ?? payload?.context?.jira?.issueKey);
   const triage = validateTriage(payload);
   const verdict = triage.fixable ? 'fixable' : 'not fixable';
@@ -178,6 +180,7 @@ export async function triageAndFix(payload, context = {}) {
 
 /** Rovo action resolve-vulnerability: issue key alone is enough. */
 export async function resolveVulnerability(payload, context = {}) {
+  assertLicensed(context);
   const issueKey = requireIssueKey(payload?.issueKey ?? payload?.context?.jira?.issueKey);
   const issue = await readIssue(issueKey, true);
   const rule = await findRule(issue.projectKey);

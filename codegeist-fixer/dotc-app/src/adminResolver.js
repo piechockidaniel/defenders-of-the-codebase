@@ -1,5 +1,6 @@
 import ResolverModule from '@forge/resolver';
 import { deleteRule, loadRules, upsertRule } from './rules.js';
+import { licenseProblem } from './license.js';
 
 const Resolver = ResolverModule.default ?? ResolverModule;
 const resolver = new Resolver();
@@ -30,7 +31,10 @@ async function asAdmin(fn) {
   }
 }
 
-export const getRules = () => asAdmin(async () => ({ rules: await loadRules() }));
+export const getRules = ({ context } = {}) => asAdmin(async () => ({
+  rules: await loadRules(),
+  licenseMessage: licenseProblem(context),
+}));
 export const saveRule = ({ payload }) => asAdmin(async () => ({ rules: await upsertRule(payload?.rule) }));
 export const removeRule = ({ payload }) => asAdmin(async () => ({ rules: await deleteRule(payload?.projectKey) }));
 

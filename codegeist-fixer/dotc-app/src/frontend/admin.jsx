@@ -8,6 +8,7 @@ const EMPTY = { projectKey: '', repository: '', branch: 'main' };
 
 function App() {
   const [rules, setRules] = useState(null);
+  const [licenseMessage, setLicenseMessage] = useState('');
   const [form, setForm] = useState(EMPTY);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -22,6 +23,7 @@ function App() {
       if (result?.error) setError(result.error);
       else {
         setRules(result.rules);
+        if (typeof result.licenseMessage === 'string') setLicenseMessage(result.licenseMessage);
         if (done) setNotice(done);
       }
       return result;
@@ -75,6 +77,7 @@ function App() {
         To triage new issues automatically, add a Jira Automation rule that asks the Defenders of The Codebase agent
         to triage them.
       </Text>
+      {licenseMessage && <SectionMessage appearance="warning"><Text>{licenseMessage}</Text></SectionMessage>}
       {error && <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>}
       {notice && <SectionMessage appearance="success"><Text>{notice}</Text></SectionMessage>}
 

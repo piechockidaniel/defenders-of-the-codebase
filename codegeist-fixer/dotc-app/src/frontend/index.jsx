@@ -132,6 +132,7 @@ function App() {
     <Stack space="space.200">
       <Heading size="small">Defenders of the Codebase</Heading>
       {error && <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>}
+      {data?.licenseMessage && <SectionMessage appearance="warning"><Text>{data.licenseMessage}</Text></SectionMessage>}
       {notice && <SectionMessage appearance="information"><Text>{notice}</Text></SectionMessage>}
 
       <Stack space="space.050">
@@ -183,7 +184,7 @@ function App() {
         <Button onClick={refresh} isDisabled={busy}>Refresh</Button>
         {awaiting && <Button appearance="primary" onClick={() => decide('approve')} isDisabled={busy}>Approve</Button>}
         {awaiting && <Button appearance="warning" onClick={() => decide('reject')} isDisabled={busy}>Reject</Button>}
-        {!data?.job && <Button appearance="primary" onClick={() => fixNow(false)} isDisabled={busy || !data?.repository}>Fix now</Button>}
+        {!data?.job && !data?.licenseMessage && <Button appearance="primary" onClick={() => fixNow(false)} isDisabled={busy || !data?.repository}>Fix now</Button>}
         {FINISHED.has(status) && <Button appearance="subtle" onClick={() => fixNow(false)} isDisabled={busy || !data?.repository}>Run again</Button>}
       </ButtonGroup>
       {awaiting && <Text>Approval opens a pull request. Nothing is merged or deployed.</Text>}

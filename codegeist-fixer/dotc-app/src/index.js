@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { assertLicensed } from './license.js';
 import { saveJob } from './jobStore.js';
 
 export function messageLogger(payload){
@@ -32,6 +33,7 @@ export function orchestratorResolvesHead() {
 }
 
 export async function submitJob(payload, context = {}) {
+  assertLicensed(context);
   const input = normalizeResolveInput(payload, context);
   const webhookUrl = requireRuntimeVariable('N8N_WEBHOOK_URL');
   const webhookSecret = requireRuntimeVariable('N8N_WEBHOOK_SECRET');
@@ -79,6 +81,7 @@ export async function getResolveJob(payload, context = {}) {
 }
 
 export async function lookupJob(payload, context = {}) {
+  assertLicensed(context);
   const { request, cloudId, accountId } = getTrustedContext(payload, context);
   const jobId = requiredString(request.jobId, 'jobId', 128);
   const statusUrl = requireRuntimeVariable('N8N_STATUS_URL');
@@ -153,6 +156,7 @@ export async function lookupJob(payload, context = {}) {
  * access automatically.
  */
 export async function approveResolveJob(payload, context = {}) {
+  assertLicensed(context);
   const { request, cloudId, accountId } = getTrustedContext(payload, context);
   const jobId = requiredString(request.jobId, 'jobId', 128);
   const decision = requiredString(request.decision, 'decision', 16).toLowerCase();
