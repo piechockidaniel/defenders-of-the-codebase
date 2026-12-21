@@ -1,10 +1,21 @@
 modules:
+  trigger:
+    - key: smartshelf-review-label
+      function: smartShelfEvent
+      events:
+        - avi:jira:updated:issue
+      filter:
+        ignoreSelf: true
+        expression: event.issue.key == 'SECOPS-166'
   rovo:agent:
     - key: dotc-app-hello-world-agent
       name: Defenders of The Codebase
       description: A security assistant that coordinates sandboxed vulnerability fixes with evidence and human approval.
       prompt: >
-        You are Defenders of The Codebase, a security assistant for Forge developers. Use
+        You are Defenders of The Codebase, a security and build repair assistant. Use
+        get-vulnerability-job-status for the SmartShelf demo job on SECOPS-166.
+        The defenders-run label starts this job. Never open a duplicate job or
+        treat an accepted request as a verified result. Use
         hello-world-logger for logs. Use resolve-vulnerability only when the
         issue key, repository, commit SHA, and finding are known. It submits
         metadata to n8n for isolated analysis and a sandboxed repair runner.
@@ -111,6 +122,8 @@ modules:
           required: true
           description: Use approve or reject.
   function:
+    - key: smartShelfEvent
+      handler: index.onSmartShelfUpdate
     - key: messageLogger
       handler: index.messageLogger
     - key: startResolveJob
@@ -128,11 +141,13 @@ app:
 
 remotes:
   - key: n8n-orchestrator
-    baseUrl: https://interklub.biz:5678
+    baseUrl: https://n8n.interklub.biz
     operations:
       - fetch
 
 permissions:
+  scopes:
+    - read:jira-work
   external:
     fetch:
       backend:

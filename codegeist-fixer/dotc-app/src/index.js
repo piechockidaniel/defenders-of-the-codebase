@@ -1,5 +1,37 @@
 import { createHash } from 'node:crypto';
 
+// Only an explicit label addition on the demo ticket may start this runner.
+// Jira descriptions, comments, and labels cannot supply commands or choose a
+// repository, revision, or write destination. The event never grants approval.
+export async function onSmartShelfUpdate(event, context = {}) {
+  const site = '013253bc-e7f1-4cd3-af95-cea10aebc9a8';
+  const cloudId = context.cloudId || context.installation?.contexts?.[0]?.cloudId
+    || context.installContext?.split('/').pop();
+  const issue = event?.issue;
+  if (cloudId !== site || event?.eventType !== 'avi:jira:updated:issue'
+    || event.selfGenerated || issue?.key !== 'SECOPS-166' || String(issue.id) !== '66401'
+    || !event.atlassianId) return;
+
+  const containsRun = (labels) => String(labels ?? '').split(/[\s,]+/).includes('defenders-run');
+  const added = event.changelog?.items?.some((change) =>
+    (change.fieldId === 'labels' || change.field === 'labels')
+    && !containsRun(change.from ?? change.fromString)
+    && containsRun(change.to ?? change.toString));
+  if (!added) return;
+
+  const result = await startResolveJob({
+    issueKey: issue.key,
+    repository: 'https://bitbucket.org/one-atlas-ovkw/smart-shelf-project.git',
+    commitSha: '3035438e1449ae340047dec1526fd4276b5dbdbe',
+    finding: 'Docker CLI missing Compose plugin. Reproduce the CLI failure, verify the standalone fallback and run both .NET test suites.',
+    severity: 'medium',
+    filePath: 'SmartShelfAI.slnx',
+    context: { jira: { issueKey: issue.key, issueId: String(issue.id), projectKey: 'SECOPS' } },
+  }, { cloudId, accountId: event.atlassianId, jiraChange: String(event.changelog.id || event.timestamp) });
+  console.log('SECOPS-166', result);
+  return result;
+}
+
 export function messageLogger(payload){
   const message = requiredString(payload?.message, 'message', 500);
   console.log(`Logging message: ${message}`);
@@ -88,10 +120,13 @@ export async function getResolveJob(payload, context = {}) {
     throw new Error('Defenders of The Codebase returned an invalid status response.');
   }
 
-  const summary = isRecord(responseBody) ? optionalString(responseBody.resultSummary, 500) : '';
+  // The workflow also stores detailed diagnostic output. Keep that in n8n
+  // and give the agent only the bounded summary, never source file bodies.
+  const summary = typeof responseBody.resultSummary === 'string'
+    ? responseBody.resultSummary.split('; stdout=')[0].slice(0, 500) : '';
   const evidenceUrl = isRecord(responseBody) ? optionalString(responseBody.evidenceUrl, 512) : '';
   const patchSha256 = isRecord(responseBody) ? optionalString(responseBody.patchSha256, 64) : '';
-  const patchBytes = isRecord(responseBody) ? optionalString(responseBody.patchBytes, 32) : '';
+  const patchBytes = optionalString(String(responseBody.patchBytes ?? ''), 32);
   if (patchSha256 && !/^[0-9a-f]{64}$/i.test(patchSha256)) {
     throw new Error('Defenders of The Codebase returned an invalid patch checksum.');
   }
@@ -99,6 +134,10 @@ export async function getResolveJob(payload, context = {}) {
     throw new Error('Defenders of The Codebase returned an invalid patch size.');
   }
   const details = [
+    status === 'failed' && typeof responseBody.errorMessage === 'string'
+      && responseBody.errorMessage.slice(0, 200),
+    /^[a-f0-9]{40}$/i.test(responseBody.bitbucketCommitHash || '')
+      && 'Bitbucket commit ' + responseBody.bitbucketCommitHash,
     summary && `Summary: ${summary}`,
     evidenceUrl && `Evidence: ${evidenceUrl}`,
     patchSha256 && `Patch SHA-256: ${patchSha256}`,
@@ -172,7 +211,8 @@ function normalizeResolveInput(payload = {}, context = {}) {
       projectId: optionalString(jiraContext.projectId, 128),
       siteUrl: optionalString(jiraContext.url, 512),
     },
-    source: 'forge-rovo-agent',
+    source: context.jiraChange ? 'forge-jira-event' : 'forge-rovo-agent',
+    ...(context.jiraChange && { jiraChange: context.jiraChange }),
   };
 
   if (!/^[0-9a-f]{7,64}$/i.test(input.commitSha)) {
@@ -278,6 +318,7 @@ function buildIdempotencyKey(input) {
     input.line,
   ];
 
+  if (input.jiraChange) stableParts.push(input.jiraChange);
   return createHash('sha256').update(stableParts.join('\u001f')).digest('hex');
 }
 
