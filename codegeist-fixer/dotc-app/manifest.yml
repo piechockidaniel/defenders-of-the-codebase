@@ -17,7 +17,7 @@ modules:
   rovo:agent:
     - key: dotc-app-hello-world-agent
       name: Defenders of The Codebase
-      description: A security assistant that coordinates sandboxed vulnerability fixes with evidence and human approval.
+      description: Triages new Jira issues and, when one is fixable, starts a sandboxed fix that is reproduced, test-proven and opened as a pull request only after human approval.
       prompt: >
         You are Defenders of The Codebase, a security and build repair assistant.
         When asked to triage an issue (including from Jira Automation), call
