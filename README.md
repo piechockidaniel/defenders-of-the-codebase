@@ -7,8 +7,8 @@ Built for Atlassian Codegeist 2026 (Apps for Software Teams, Best Agents bonus).
 ## How it works
 
 ```
-Jira label / Rovo agent / issue panel
-        │  repository + pinned commit + finding (no code, no commands, no secrets)
+Jira Automation → Rovo agent triage / issue panel Fix now
+        │  repository + branch head commit + finding (no code, no commands, no secrets)
         ▼
 Forge app (dotc-app) ──Forge remote, HTTPS──▶ n8n orchestrator
                                                │
@@ -21,18 +21,19 @@ Forge app (dotc-app) ──Forge remote, HTTPS──▶ n8n orchestrator
 
 - Tenant and user come only from the Forge invocation context, never from model or UI input.
 - Each job has a deterministic idempotency key, so retries and duplicate events don't start a second run.
-- Repository, commit and trigger label come only from project rules set by a Jira admin. Issue text is passed only as the finding.
+- The Rovo agent triages; Forge validates its answer. Repository and branch come only from project rules set by a Jira admin. Issue text and agent output are passed only as the finding.
 
 ## Forge modules
 
 | Module | Purpose |
 | --- | --- |
-| `rovo:agent` + 4 `action` modules | Start a job, get status and evidence, approve or reject, log |
-| `trigger` on `avi:jira:updated:issue` | Starts a job when a project's configured label is newly added |
-| `jira:issuePanel` (UI Kit) | Latest job status, Approve/Reject, Start job form |
-| `jira:adminPage` (UI Kit) | Per-project rules: trigger label, repository, commit, branch, default finding |
+| `rovo:agent` + 6 `action` modules | Read issue context, record triage and start a fix, start a fix by issue key, get status and evidence, approve or reject, log |
+| `jira:issuePanel` (UI Kit) | Rovo triage, job status and evidence, Approve/Reject, Fix now |
+| `jira:adminPage` (UI Kit) | Per-project rules: repository and branch |
 
-Scopes: `read:jira-work`, `storage:app`. One Forge remote for egress to the orchestrator.
+Scopes: `read:jira-work`, `write:jira-work` (progress comments), `storage:app`. Egress: one Forge remote to the orchestrator and `api.bitbucket.org` to resolve branch heads.
+
+Gates (which issues get triaged) live in Jira Automation: "Work item created → issue type is Bug → Use agent: Defenders of The Codebase".
 
 ## Repository layout
 

@@ -1,41 +1,5 @@
 import { createHash } from 'node:crypto';
 import { saveJob } from './jobStore.js';
-import { findRule } from './rules.js';
-
-// A label added to a Jira issue can start a job only when a Jira admin has
-// configured a rule for that issue's project. The rule alone chooses the
-// repository and commit; issue text is passed only as the finding (plain
-// data) and can never choose a repository, revision, command or destination.
-// The event never grants approval.
-export async function onIssueLabelAdded(event, context = {}) {
-  const cloudId = context.cloudId || context.installation?.contexts?.[0]?.cloudId
-    || context.installContext?.split('/').pop();
-  const issue = event?.issue;
-  if (!cloudId || event?.eventType !== 'avi:jira:updated:issue'
-    || event.selfGenerated || !issue?.key || !event.atlassianId) return;
-
-  const projectKey = issue.fields?.project?.key || String(issue.key).split('-')[0];
-  const rule = await findRule(projectKey);
-  if (!rule) return;
-
-  const containsLabel = (labels) => String(labels ?? '').split(/[\s,]+/).includes(rule.triggerLabel);
-  const added = event.changelog?.items?.some((change) =>
-    (change.fieldId === 'labels' || change.field === 'labels')
-    && !containsLabel(change.from ?? change.fromString)
-    && containsLabel(change.to ?? change.toString));
-  if (!added) return;
-
-  const summary = typeof issue.fields?.summary === 'string' ? issue.fields.summary.slice(0, 500) : '';
-  const result = await startResolveJob({
-    issueKey: issue.key,
-    repository: rule.repository,
-    commitSha: rule.commitSha,
-    finding: rule.defaultFinding || summary || `Jira issue ${issue.key}`,
-    context: { jira: { issueKey: issue.key, issueId: String(issue.id ?? ''), projectKey } },
-  }, { cloudId, accountId: event.atlassianId, jiraChange: String(event.changelog.id || event.timestamp) });
-  console.log(issue.key, result);
-  return result;
-}
 
 export function messageLogger(payload){
   const message = requiredString(payload?.message, 'message', 500);
@@ -57,6 +21,17 @@ export function messageLogger(payload){
  * Daytona credentials never belong in Forge. They stay in the n8n runtime.
  */
 export async function startResolveJob(payload, context = {}) {
+  const { jobId, status, input } = await submitJob(payload, context);
+  return `Defenders of The Codebase job ${jobId} accepted with status ${status}. The repository will be processed at ${input.commitSha ? `commit ${input.commitSha}` : `the head of ${input.branch}`}.`;
+}
+
+// When true, n8n resolves the branch head itself, so Forge may send a job
+// without a commit. Until n8n supports that, Forge resolves the head first.
+export function orchestratorResolvesHead() {
+  return process.env.N8N_RESOLVES_HEAD === 'true';
+}
+
+export async function submitJob(payload, context = {}) {
   const input = normalizeResolveInput(payload, context);
   const webhookUrl = requireRuntimeVariable('N8N_WEBHOOK_URL');
   const webhookSecret = requireRuntimeVariable('N8N_WEBHOOK_SECRET');
@@ -85,10 +60,11 @@ export async function startResolveJob(payload, context = {}) {
     status,
     commitSha: input.commitSha,
     repository: input.repository,
+    branch: input.branch,
     startedAt: new Date().toISOString(),
   });
 
-  return `Defenders of The Codebase job ${jobId} accepted with status ${status}. The repository will be processed at commit ${input.commitSha}.`;
+  return { jobId, status, input };
 }
 
 /**
@@ -99,6 +75,10 @@ export async function startResolveJob(payload, context = {}) {
  * ordinary action input.
  */
 export async function getResolveJob(payload, context = {}) {
+  return (await lookupJob(payload, context)).text;
+}
+
+export async function lookupJob(payload, context = {}) {
   const { request, cloudId, accountId } = getTrustedContext(payload, context);
   const jobId = requiredString(request.jobId, 'jobId', 128);
   const statusUrl = requireRuntimeVariable('N8N_STATUS_URL');
@@ -159,7 +139,11 @@ export async function getResolveJob(payload, context = {}) {
     .filter(Boolean)
     .join(' ');
 
-  return `Defenders of The Codebase job ${returnedJobId} is ${status}.${details ? ` ${details}` : ''}`;
+  return {
+    jobId: returnedJobId,
+    status,
+    text: `Defenders of The Codebase job ${returnedJobId} is ${status}.${details ? ` ${details}` : ''}`,
+  };
 }
 
 /**
@@ -210,7 +194,10 @@ function normalizeResolveInput(payload = {}, context = {}) {
   const input = {
     issueKey: contextIssueKey || requestedIssueKey,
     repository: requiredString(request.repository, 'repository', 512),
-    commitSha: requiredString(request.commitSha, 'commitSha', 64),
+    commitSha: orchestratorResolvesHead()
+      ? optionalString(request.commitSha, 64)
+      : requiredString(request.commitSha, 'commitSha', 64),
+    branch: optionalString(request.branch, 255),
     finding: requiredString(request.finding, 'finding', 2000),
     severity: optionalString(request.severity, 32) || 'unknown',
     filePath: optionalString(request.filePath, 512),
@@ -228,7 +215,14 @@ function normalizeResolveInput(payload = {}, context = {}) {
     ...(context.jiraChange && { jiraChange: context.jiraChange }),
   };
 
-  if (!/^[0-9a-f]{7,64}$/i.test(input.commitSha)) {
+  if (input.branch && (!/^[A-Za-z0-9._/-]{1,255}$/.test(input.branch) || input.branch.includes('..'))) {
+    throw new Error('branch is not a valid branch name.');
+  }
+  if (!input.branch) delete input.branch;
+  if (!input.commitSha && !input.branch) {
+    throw new Error('commitSha or branch is required.');
+  }
+  if (input.commitSha && !/^[0-9a-f]{7,64}$/i.test(input.commitSha)) {
     throw new Error('commitSha must be a hexadecimal commit identifier.');
   }
 
@@ -331,6 +325,7 @@ function buildIdempotencyKey(input) {
     input.line,
   ];
 
+  if (input.branch) stableParts.push(`branch:${input.branch}`);
   if (input.jiraChange) stableParts.push(input.jiraChange);
   return createHash('sha256').update(stableParts.join('\u001f')).digest('hex');
 }

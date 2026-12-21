@@ -1,21 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
-  Button, ButtonGroup, Heading, Label, SectionMessage, Stack, Text, TextArea, Textfield,
+  Button, ButtonGroup, Heading, Inline, Lozenge, SectionMessage, Stack, Text,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
-
-const DEFAULTS = {
-  repository: 'https://bitbucket.org/one-atlas-ovkw/defenders-demo-public',
-  commitSha: '032e76864c4b8ba444e95ffa436935a92679fb1d',
-  finding: 'User-controlled value concatenated into SQL in src/query.js (unsafe query construction)',
-};
 
 function App() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [confirm, setConfirm] = useState('');
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState(DEFAULTS);
 
   async function call(name, payload) {
     setBusy(true);
@@ -32,20 +26,17 @@ function App() {
     }
   }
 
-  async function refresh(prefill = false) {
+  async function refresh() {
     const result = await call('getJob');
-    if (result && !result.error) {
-      setData(result);
-      if (prefill && result.defaults) {
-        setForm({ ...DEFAULTS, ...result.defaults, finding: result.defaults.finding || DEFAULTS.finding });
-      }
-    }
+    if (result && !result.error) setData(result);
   }
 
-  async function start() {
+  async function fixNow(confirmed = false) {
     setNotice('');
-    const result = await call('startJob', form);
-    if (result?.message) {
+    setConfirm('');
+    const result = await call('fixNow', { confirm: confirmed });
+    if (result?.needsConfirm) setConfirm(result.message);
+    else if (result?.message) {
       setNotice(result.message);
       await refresh();
     }
@@ -60,15 +51,10 @@ function App() {
     }
   }
 
-  useEffect(() => { refresh(true); }, []);
+  useEffect(() => { refresh(); }, []);
 
-  const field = (name) => ({
-    name,
-    id: name,
-    value: form[name],
-    onChange: (e) => setForm({ ...form, [name]: e.target.value }),
-  });
-  const awaiting = (data?.statusText || '').includes('awaiting_approval');
+  const triage = data?.triage;
+  const awaiting = data?.job?.status === 'awaiting_approval';
 
   return (
     <Stack space="space.200">
@@ -76,30 +62,52 @@ function App() {
       {error && <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>}
       {notice && <SectionMessage appearance="information"><Text>{notice}</Text></SectionMessage>}
 
-      {data?.job ? (
-        <Stack space="space.100">
-          <Text>Job: {data.job.jobId}</Text>
-          <Text>{data.statusText}</Text>
-        </Stack>
-      ) : (
-        <Text>{data ? 'No job yet for this issue.' : 'Loading…'}</Text>
-      )}
+      <Stack space="space.050">
+        <Heading size="xsmall">Rovo triage</Heading>
+        {triage ? (
+          <Stack space="space.050">
+            <Inline space="space.100">
+              <Lozenge appearance={triage.fixable ? 'success' : 'default'}>{triage.fixable ? 'fixable' : 'not fixable'}</Lozenge>
+              <Lozenge>{triage.category}</Lozenge>
+              <Text>confidence {Number(triage.confidence).toFixed(2)}</Text>
+            </Inline>
+            {triage.reason && <Text>{triage.reason}</Text>}
+            {triage.finding && <Text>Finding: {triage.finding}</Text>}
+          </Stack>
+        ) : (
+          <Text>Not triaged yet. Ask Rovo: "Triage and fix this issue", or let your Jira Automation rule do it.</Text>
+        )}
+      </Stack>
+
+      <Stack space="space.050">
+        <Heading size="xsmall">Job</Heading>
+        {data?.job ? (
+          <Stack space="space.050">
+            <Inline space="space.100">
+              <Text>{data.job.jobId}</Text>
+              <Lozenge appearance={awaiting ? 'inprogress' : 'default'}>{data.job.status}</Lozenge>
+            </Inline>
+            {data.statusText && <Text>{data.statusText}</Text>}
+          </Stack>
+        ) : (
+          <Text>{data ? 'No job yet for this issue.' : 'Loading…'}</Text>
+        )}
+        <Text>Repository: {data?.repository || 'not configured for this project'}</Text>
+      </Stack>
 
       <ButtonGroup>
-        <Button onClick={() => refresh()} isDisabled={busy}>Refresh</Button>
+        <Button onClick={refresh} isDisabled={busy}>Refresh</Button>
         {awaiting && <Button appearance="primary" onClick={() => decide('approve')} isDisabled={busy}>Approve</Button>}
         {awaiting && <Button appearance="warning" onClick={() => decide('reject')} isDisabled={busy}>Reject</Button>}
+        {!awaiting && <Button onClick={() => fixNow(false)} isDisabled={busy || !data?.repository}>Fix now</Button>}
       </ButtonGroup>
       {awaiting && <Text>Approval opens a pull request. Nothing is merged or deployed.</Text>}
-
-      <Heading size="xsmall">Start a repair job</Heading>
-      <Label labelFor="repository">Repository</Label>
-      <Textfield {...field('repository')} />
-      <Label labelFor="commitSha">Commit SHA</Label>
-      <Textfield {...field('commitSha')} />
-      <Label labelFor="finding">Finding</Label>
-      <TextArea {...field('finding')} />
-      <Button appearance="primary" onClick={start} isDisabled={busy}>Start job</Button>
+      {confirm && (
+        <SectionMessage appearance="warning">
+          <Text>{confirm}</Text>
+          <Button appearance="warning" onClick={() => fixNow(true)} isDisabled={busy}>Run again</Button>
+        </SectionMessage>
+      )}
     </Stack>
   );
 }

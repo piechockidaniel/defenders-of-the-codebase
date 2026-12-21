@@ -1,48 +1,51 @@
 import { kvGet, kvSet } from './jobStore.js';
 
-// Per-project rules set by a Jira admin. A rule is the only thing that can
-// choose a repository or commit for a label-triggered job: issue text never can.
+// Per-project rules set by a Jira admin: which repository and branch belong
+// to a project. Gates (issue type, created, transitioned) live in Jira
+// Automation, which asks the Rovo agent to triage. Issue text and agent
+// output can never choose a repository, branch, commit or command.
 export const RULES_KEY = 'config:rules';
 const MAX_RULES = 50;
 
+const text = (value) => (typeof value === 'string' ? value.trim() : '');
+
 export function validateRule(input) {
   const rule = isRecord(input) ? input : {};
-  const text = (value) => (typeof value === 'string' ? value.trim() : '');
   const errors = [];
 
   const projectKey = text(rule.projectKey).toUpperCase();
   if (!/^[A-Z][A-Z0-9_]{1,9}$/.test(projectKey)) errors.push('Project key must be a Jira project key such as SECOPS.');
-
-  const triggerLabel = text(rule.triggerLabel) || 'defenders-run';
-  if (!/^[^\s,]{1,255}$/.test(triggerLabel)) errors.push('Trigger label must be one Jira label with no spaces or commas.');
 
   const repository = text(rule.repository);
   let repoOk = false;
   try { repoOk = repository.length <= 512 && new URL(repository).protocol === 'https:'; } catch { repoOk = false; }
   if (!repoOk) errors.push('Repository must be an HTTPS URL of at most 512 characters.');
 
-  const commitSha = text(rule.commitSha).toLowerCase();
-  if (!/^[0-9a-f]{7,64}$/.test(commitSha)) errors.push('Commit SHA must be 7 to 64 hexadecimal characters.');
-
-  const destinationBranch = text(rule.destinationBranch) || 'main';
-  if (!/^[A-Za-z0-9._/-]{1,255}$/.test(destinationBranch) || destinationBranch.includes('..')) {
-    errors.push('Destination branch is not a valid branch name.');
-  }
-
-  const defaultFinding = text(rule.defaultFinding);
-  if (defaultFinding.length > 2000) errors.push('Default finding must be at most 2000 characters.');
+  const branch = text(rule.branch) || 'main';
+  if (!/^[A-Za-z0-9._/-]{1,255}$/.test(branch) || branch.includes('..')) errors.push('Branch is not a valid branch name.');
 
   if (errors.length) {
     const error = new Error(errors.join(' '));
     error.validation = errors;
     throw error;
   }
-  return { projectKey, triggerLabel, repository, commitSha, destinationBranch, defaultFinding };
+  return { projectKey, repository, branch };
+}
+
+// Older rules had a trigger label, a pinned commit and a destination branch.
+// Read them as project + repository + branch; the old commit is ignored.
+export function normalizeStoredRule(rule) {
+  if (!isRecord(rule)) return null;
+  try {
+    return validateRule({ ...rule, branch: rule.branch || rule.destinationBranch || 'main' });
+  } catch {
+    return null;
+  }
 }
 
 export async function loadRules() {
   const rules = await kvGet(RULES_KEY);
-  return Array.isArray(rules) ? rules : [];
+  return Array.isArray(rules) ? rules.map(normalizeStoredRule).filter(Boolean) : [];
 }
 
 export async function findRule(projectKey) {
