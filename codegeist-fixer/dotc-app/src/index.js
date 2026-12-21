@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { saveJob } from './jobStore.js';
 
 // Only an explicit label addition on the demo ticket may start this runner.
 // Jira descriptions, comments, and labels cannot supply commands or choose a
@@ -74,6 +75,14 @@ export async function startResolveJob(payload, context = {}) {
   if (!jobId || !acceptedStatuses.has(status)) {
     throw new Error('Defenders of The Codebase orchestrator returned an invalid job response.');
   }
+
+  await saveJob(input.issueKey, {
+    jobId,
+    status,
+    commitSha: input.commitSha,
+    repository: input.repository,
+    startedAt: new Date().toISOString(),
+  });
 
   return `Defenders of The Codebase job ${jobId} accepted with status ${status}. The repository will be processed at commit ${input.commitSha}.`;
 }
