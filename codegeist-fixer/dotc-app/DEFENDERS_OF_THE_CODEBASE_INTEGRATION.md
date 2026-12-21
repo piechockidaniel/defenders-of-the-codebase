@@ -315,27 +315,30 @@ the language model: it is a reviewed, repository-pinned fixture entry point
 executed inside the disposable sandbox. A missing runner produces a failed job
 with an explicit configuration message.
 
-## Project rules (Jira admin settings)
+## Project rules and Rovo triage
 
 Nothing about a customer's repositories is hardcoded in the app. A Jira
 administrator opens **Jira settings → Apps → Defenders of the Codebase
-settings** and adds one rule per project:
+settings** and adds one rule per project: project key, repository (HTTPS) and
+branch (default `main`). Rules are kept in Forge storage under `config:rules`,
+and every read and write re-checks the Jira `ADMINISTER` permission.
 
-| Field | Required | Default | Notes |
-| --- | --- | --- | --- |
-| Project key | yes | | e.g. `SECOPS` |
-| Trigger label | no | `defenders-run` | One Jira label |
-| Repository | yes | | HTTPS clone URL |
-| Commit SHA | yes | | 7 to 64 hex characters, pinned |
-| Destination branch | no | `main` | Stored for the pull request; the n8n contract defaults to `main` |
-| Default finding | no | issue summary | Plain data, at most 2000 characters |
+Gates live in Jira Automation: a rule such as "Work item created, issue type
+is Bug → Use agent: Defenders of The Codebase → Triage {{issue.key}} and start
+a fix if it is fixable" asks the Rovo agent to triage. The agent reads the
+issue with `get-issue-context` and calls `triage-and-fix` with its
+classification. Forge validates it, comments the verdict on the issue and, if
+the issue is fixable with confidence of at least 0.6, starts one job per issue
+on the head of the configured branch. Agent input can only set the
+classification and the finding; the repository and branch always come from
+the rule.
 
-Adding the rule's trigger label to an issue in that project starts a job.
-Only a newly added label counts, and projects without a rule are ignored.
-The rule alone chooses the repository and commit; issue text is only the
-finding. Every read and write of the rules re-checks on the server that the
-caller has the Jira `ADMINISTER` permission. Rules are kept in Forge storage
-under `config:rules`.
+Until the orchestrator resolves branch heads itself (Forge variable
+`N8N_RESOLVES_HEAD=true`), Forge resolves the head through the public
+Bitbucket API, which works only for public repositories. Otherwise it
+comments that the head could not be resolved and starts nothing.
 
-The Jira issue panel shows the issue's latest job, Approve and Reject while it
-awaits approval, and a Start job form prefilled from the project's rule.
+The issue panel shows the triage, the job status and evidence, Approve and
+Reject while the job awaits approval, and Fix now for a person to start a job
+directly. The app comments on the issue at each step and once per status
+change seen by the panel.

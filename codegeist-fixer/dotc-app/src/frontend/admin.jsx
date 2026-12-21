@@ -1,12 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
-  Button, DynamicTable, Heading, Label, SectionMessage, Stack, Text, TextArea, Textfield,
+  Button, DynamicTable, Heading, Label, SectionMessage, Stack, Text, Textfield,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
-const EMPTY = {
-  projectKey: '', triggerLabel: 'defenders-run', repository: '', commitSha: '', destinationBranch: 'main', defaultFinding: '',
-};
+const EMPTY = { projectKey: '', repository: '', branch: 'main' };
 
 function App() {
   const [rules, setRules] = useState(null);
@@ -50,10 +48,8 @@ function App() {
     key: rule.projectKey,
     cells: [
       { key: 'p', content: rule.projectKey },
-      { key: 'l', content: rule.triggerLabel },
       { key: 'r', content: rule.repository },
-      { key: 'c', content: rule.commitSha.slice(0, 12) },
-      { key: 'b', content: rule.destinationBranch },
+      { key: 'b', content: rule.branch },
       {
         key: 'a',
         content: (
@@ -73,15 +69,17 @@ function App() {
     <Stack space="space.200">
       <Heading size="medium">Defenders of the Codebase settings</Heading>
       <Text>
-        Each rule links a Jira project to one repository and commit. Adding the trigger label to an issue in that
-        project starts a sandboxed repair job. Issue text is used only as the finding and can never choose the
-        repository, commit or commands. Projects without a rule are ignored.
+        Each rule links a Jira project to one repository and branch. When the Rovo agent triages an issue in that
+        project as fixable, a sandboxed repair job runs on the latest commit of that branch, and a person approves
+        before any pull request opens. Issue text and Rovo output can never choose the repository, branch or commands.
+        To triage new issues automatically, add a Jira Automation rule that asks the Defenders of The Codebase agent
+        to triage them.
       </Text>
       {error && <SectionMessage appearance="error"><Text>{error}</Text></SectionMessage>}
       {notice && <SectionMessage appearance="success"><Text>{notice}</Text></SectionMessage>}
 
       <DynamicTable
-        head={{ cells: ['Project', 'Trigger label', 'Repository', 'Commit', 'Destination branch', ''].map((content, i) => ({ key: String(i), content })) }}
+        head={{ cells: ['Project', 'Repository', 'Branch', ''].map((content, i) => ({ key: String(i), content })) }}
         rows={rows}
         isLoading={rules === null}
         emptyView="No project rules yet."
@@ -91,16 +89,10 @@ function App() {
       <Text>Saving a rule for a project that already has one replaces it.</Text>
       <Label labelFor="projectKey">Project key (required)</Label>
       <Textfield {...field('projectKey')} placeholder="SECOPS" />
-      <Label labelFor="triggerLabel">Trigger label</Label>
-      <Textfield {...field('triggerLabel')} />
       <Label labelFor="repository">Repository HTTPS URL (required)</Label>
       <Textfield {...field('repository')} placeholder="https://bitbucket.org/workspace/repo.git" />
-      <Label labelFor="commitSha">Commit SHA (required)</Label>
-      <Textfield {...field('commitSha')} />
-      <Label labelFor="destinationBranch">Destination branch</Label>
-      <Textfield {...field('destinationBranch')} />
-      <Label labelFor="defaultFinding">Default finding (optional; the issue summary is used when empty)</Label>
-      <TextArea {...field('defaultFinding')} />
+      <Label labelFor="branch">Branch</Label>
+      <Textfield {...field('branch')} />
       <Stack space="space.100">
         <Button appearance="primary" onClick={save} isDisabled={busy}>Save rule</Button>
         <Button onClick={() => setForm(EMPTY)} isDisabled={busy}>Clear form</Button>
