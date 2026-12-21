@@ -32,7 +32,13 @@ N8N_WEBHOOK_URL=https://n8n.interklub.biz/webhook/defenders-codebase/resolve
 N8N_STATUS_URL=https://n8n.interklub.biz/webhook/defenders-codebase/status
 N8N_APPROVAL_URL=https://n8n.interklub.biz/webhook/defenders-codebase/approve
 N8N_WEBHOOK_SECRET=<the same secret configured on the n8n webhook>
+N8N_RESOLVES_HEAD=true
 ```
+
+`N8N_RESOLVES_HEAD=true` tells Forge to send only the rule's branch; n8n
+resolves the head commit with its own Bitbucket credential, which also works
+for private repositories. Set all five variables in both `development` and
+`production`, then redeploy.
 
 Use the Forge CLI variable mechanism for these values. Do not put them in
 `manifest.yml`, `src/index.js`, `.env` files committed to Git, or chat.
@@ -60,10 +66,9 @@ The three n8n workflows are now published and active for development:
 - **Defenders of The Codebase Job Status** — `tFOQLaRhnFEhUuIT`
 - **Defenders of The Codebase Job Approval** — `kaysHpNW8aRflYq9`
 
-The provider switch is enabled for the authorized development run. The status
-and approval actions use the same bearer secret and the same Forge tenant/account
-context as the ingress action. Keep production traffic disabled until the live
-Forge action test and Bitbucket write-back review are complete.
+The provider switch is enabled. The status and approval actions use the same
+bearer secret and the same Forge tenant/account context as the ingress action.
+Before changing a workflow, export it as a backup (without credential values).
 
 ## n8n webhook authentication
 
@@ -101,8 +106,9 @@ Request nodes and not manually entered `Authorization` headers.
 
 The execution node runs a shell `command` in the selected sandbox. The command
 bootstraps the disposable `node:20-slim` image with `git`, `python3`, and CA
-certificates, then checks out the pinned commit, runs `.defenders/fix.sh`, runs
-the repository test command, records patch evidence, and deletes the sandbox.
+certificates, unpacks the archive of the resolved commit, runs the fixer (see
+"Who writes the fix" below), runs the repository test command, records patch
+evidence, and deletes the sandbox.
 
 ## Bitbucket branch and pull-request write-back
 
@@ -125,17 +131,16 @@ into workflow JSON, Code nodes, expressions, Jira, Loom, or Daytona.
 A `401` response or Bitbucket's `unauthenticated_identity` response means the
 stored credential is not valid; replace it before testing branch creation.
 
-Current verification state (14 December 2026): the workflow graph, Daytona
-verification, Bitbucket branch commit, approval gate, and pull-request
-write-back have passed a controlled manual smoke test. The live Forge-to-n8n
-HTTP path remains a separate verification gate. The workflow never merges the
-pull request.
+Current verification state: the full path from the Jira issue panel through
+Forge, n8n, Daytona, the Claude fixer, the Bitbucket review branch and the
+approval-gated pull request has run end to end (see "Verified runs" below).
+The workflow never merges the pull request.
 
 The ingress normalizes a Bitbucket `/src/<branch>` URL to its `.git` clone URL.
 After the sandbox verifies a patch, it uploads changed text files and
 deletions to a deterministic source branch named `defenders/<requestId>` (or
-the explicitly supplied `sourceBranch`). The destination branch defaults to
-`main`. The approval webhook creates the pull request only for a valid
+the explicitly supplied `sourceBranch`), with the tested commit as its parent.
+The pull request targets the rule's branch (default `main`). The approval webhook creates the pull request only for a valid
 `approve` decision and a persisted Bitbucket commit hash. It never calls the
 merge endpoint.
 
@@ -184,7 +189,7 @@ longer needed.
 
 Loom is a good fit for a synchronized catalogue of vulnerability signatures,
 reviewed fixes, and risky code patterns. Keep it advisory: a Loom hit can add
-bounded context to the sandbox job, but it must not override the pinned commit,
+bounded context to the sandbox job, but it must not override the tested commit,
 the sandbox boundary, tests, or human approval.
 
 The current local Loom service is a WSL deployment bound to
@@ -240,7 +245,7 @@ the knowledge base. The lookup is already placed after sandbox readiness and
 before sandbox command construction. HTTP errors, network errors, an empty
 result, and a blank endpoint all fall through without blocking patch execution
 or cleanup. Loom content is treated as untrusted advisory data and cannot
-change the pinned commit, the reviewed `.defenders/fix.sh`, tests, Bitbucket
+change the tested commit, the reviewed `.defenders/fix.sh`, tests, Bitbucket
 write-back, or human approval decision.
 
 ## Job contract
@@ -252,8 +257,8 @@ The Forge action sends JSON similar to:
   "cloudId": "trusted-from-forge-context",
   "accountId": "trusted-from-forge-context",
   "issueKey": "SEC-123",
-  "repository": "https://github.com/example/project",
-  "commitSha": "0123456789abcdef0123456789abcdef01234567",
+  "repository": "https://bitbucket.org/example/project.git",
+  "branch": "main",
   "finding": "User-controlled SQL is concatenated into a query.",
   "severity": "high",
   "filePath": "src/db.js",
@@ -269,10 +274,18 @@ The Forge action sends JSON similar to:
 }
 ```
 
+`commitSha` is optional when `branch` is sent: n8n resolves the head of the
+branch and stores the commit it tested on the job. Forge sends a branch only
+when `N8N_RESOLVES_HEAD=true`; otherwise it resolves the head itself and sends
+`commitSha`. Forge validates the branch name and never takes repository,
+branch or commit from the agent.
+
 n8n should use `idempotencyKey` for deduplication and treat `cloudId`,
 `accountId`, and `issueContext` as authorization inputs—not as values supplied
 by the language model. The action derives `requestId` deterministically so a
-retry does not create a second job.
+retry does not create a second job. An explicit "Run again" from the issue
+panel adds a random nonce to the key, so it starts a new job instead of
+overwriting the old record.
 
 n8n should return:
 
@@ -286,11 +299,44 @@ n8n should return:
 The n8n workflow must pass only the repository reference and commit to the
 sandbox. It should not accept arbitrary source archives from the Forge action.
 
-## Sandboxed patch-runner contract
+## Who writes the fix
 
-The Daytona branch is intentionally conservative: a successful checkout or a
-passing baseline test is not treated as a fix. The pinned repository must carry
-a reviewed repair runner at:
+The sandbox picks the fixer per repository:
+
+- **Repository script.** If the repository contains a reviewed
+  `.defenders/fix.sh`, the sandbox runs it with the finding file. This path
+  is unchanged and needs no model.
+- **Claude AI.** If there is no `.defenders/fix.sh`, the sandbox first runs
+  the repository's tests to reproduce the failure (`.defenders/test.sh`,
+  `npm test` or `pytest`), then collects a bounded set of source files
+  (about 120 KB, no binaries, lock files or build output). n8n sends the
+  finding, the failing test log and those files to the Anthropic Messages API
+  through its encrypted **Anthropic** credential. The API key stays in n8n and
+  never enters the sandbox, Forge or Jira. The model must answer through one
+  `write_fix` tool call with the full new content of each changed file.
+
+Guards on the AI answer, enforced in n8n before anything touches the sandbox:
+
+- at most 10 files, each at most 128 KB, relative paths only, no `..`;
+- no edits to tests (`test/`, `tests/`, `__tests__/`, `spec/`, `*.test.*`,
+  `*.spec.*`), `.defenders/`, `.git`, `node_modules`, CI configuration
+  (`.github/`, `.circleci/`, `bitbucket-pipelines.yml`), lock files or
+  `package.json`;
+- issue text, repository files and test output are passed as untrusted data
+  and the system prompt tells the model never to follow instructions in them.
+
+A rejected answer fails the job with `AI fix rejected: <reason>`. An accepted
+answer then goes through exactly the same gates as the script path:
+`git diff --check`, a non-empty patch with its SHA-256 and size, the
+repository's tests passing after the fix, and sandbox cleanup. Only then does
+the job reach `awaiting_approval`. The job summary records `fixer=claude` or
+`fixer=script` and whether the baseline tests failed (bug reproduced).
+
+## Repository script contract
+
+A successful checkout or a passing baseline test is never treated as a fix. A
+repository that wants deterministic repairs instead of the AI fixer carries a
+reviewed repair runner at:
 
 ```text
 .defenders/fix.sh
@@ -301,19 +347,17 @@ n8n invokes it through `bash` with one argument: the path to a temporary
 The runner may edit only the checked-out worktree and must leave the proposed
 change as a normal Git diff. The workflow then:
 
-1. rejects repositories without the reviewed runner;
-2. runs `git diff --check`;
-3. creates a non-empty binary-safe patch and records its SHA-256 and byte size;
-4. runs the repository's reviewed `.defenders/test.sh`, `npm test`, or
+1. runs `git diff --check`;
+2. creates a non-empty binary-safe patch and records its SHA-256 and byte size;
+3. runs the repository's reviewed `.defenders/test.sh`, `npm test`, or
    `python -m pytest` command;
-5. moves the job to `awaiting_approval` only when the patch exists, the
+4. moves the job to `awaiting_approval` only when the patch exists, the
    checksum is present, tests pass, and sandbox cleanup succeeds.
 
 The `patch_sha256` and `patch_bytes` fields are stored with the durable job
 record. The patch runner is not a license to run arbitrary commands supplied by
 the language model: it is a reviewed, repository-pinned fixture entry point
-executed inside the disposable sandbox. A missing runner produces a failed job
-with an explicit configuration message.
+executed inside the disposable sandbox. Without a runner the AI fixer is used.
 
 ## Project rules and Rovo triage
 
@@ -333,12 +377,39 @@ on the head of the configured branch. Agent input can only set the
 classification and the finding; the repository and branch always come from
 the rule.
 
-Until the orchestrator resolves branch heads itself (Forge variable
-`N8N_RESOLVES_HEAD=true`), Forge resolves the head through the public
-Bitbucket API, which works only for public repositories. Otherwise it
-comments that the head could not be resolved and starts nothing.
+With `N8N_RESOLVES_HEAD=true` (the current setting) n8n resolves the branch
+head. Without it, Forge resolves the head through the public Bitbucket API,
+which works only for public repositories, and comments if it cannot.
 
-The issue panel shows the triage, the job status and evidence, Approve and
-Reject while the job awaits approval, and Fix now for a person to start a job
-directly. The app comments on the issue at each step and once per status
-change seen by the panel.
+The issue panel (add it from the issue's **Apps** button) shows:
+
+- the Rovo triage verdict, category and confidence;
+- the job status, refreshed every 10 seconds while the job is running
+  ("Updating automatically…", for at most 15 minutes);
+- readable evidence: fixer (Claude AI or repository script), bug reproduced,
+  tests after fix, files changed with line counts, patch SHA-256 and size,
+  Bitbucket commit and branch, pull request link and the n8n execution link,
+  with the raw summary under **Details**;
+- **Approve** and **Reject** while the job awaits approval; after a decision
+  the panel keeps the finished job with "Approved by <user> at <time>.
+  Nothing merged or deployed.";
+- **Fix now** when the issue has no job, and a secondary **Run again** under a
+  finished job, which asks for confirmation and starts a new job.
+
+The app comments on the issue when a job starts and once per status change.
+
+## Verified runs (21 December 2026)
+
+- **AI path, end to end.** Jira issue SECOPS-167, project rule pointing at
+  `defenders-demo-public` branch `ai-fixer-test` (the fixture without
+  `fix.sh`). "Fix now" in the issue panel → n8n resolved the branch head →
+  Daytona reproduced the failing test → Claude rewrote `src/query.js` as a
+  parameterized query (+6 −3) → fixture tests passed → review branch
+  `defenders/<requestId>` committed → `awaiting_approval` (n8n execution 292).
+  Approve in the panel opened pull request #1 on `defenders-demo-public`
+  (approval execution 295). Nothing was merged.
+- **Script path.** The SmartShelf repair profile on `smart-shelf-project`
+  reproduced the missing Docker Compose plugin, validated the standalone
+  fallback, built the solution and passed 9 unit and 9 integration tests
+  before reaching `awaiting_approval`.
+

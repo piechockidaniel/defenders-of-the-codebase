@@ -28,9 +28,11 @@ For the first demo:
 - Disable network access by default; allow only the package registries or APIs needed by the fixture.
 - Never send production secrets, customer code, database credentials, SSH keys, or personal access tokens into the sandbox.
 - Return a diff, test output, vulnerability evidence, and a run identifier.
-- Require the pinned fixture repository to provide a reviewed
-  `.defenders/fix.sh` repair runner; never accept an arbitrary repair command
-  from the model or Forge payload.
+- Use the repository's reviewed `.defenders/fix.sh` when it has one; otherwise
+  let the Claude fixer propose file changes that are checked by guards (no
+  edits to tests, `.defenders/`, CI files, lock files or manifests) and by the
+  repository's own tests. Never accept an arbitrary command from the model or
+  the Forge payload.
 - Require a named human approval before creating or merging a pull request.
 - Destroy the sandbox after the result is collected.
 
@@ -113,21 +115,20 @@ coverage/
 ## 4. Prepare Jira and Bitbucket
 
 1. Open the Jira development site.
-2. Create a project named `SAFE` or another short key.
-3. Create one issue such as `SAFE-1`:
-   - Summary: `Fix unsafe input handling in demo service`
-   - Description: include the observed failure and the expected behavior.
-   - Add the exact fixture repository URL and commit SHA.
-4. Create a Bitbucket repository named `sandbox-fix-fixture`.
-5. Add only synthetic code and test data.
-6. Create a baseline commit and record its SHA in the Jira issue.
-7. Add and review a `.defenders/fix.sh` repair runner in the fixture. It must
-   read the finding-file argument, edit only the worktree, and leave a normal
-   Git diff.
-8. Confirm that the coordinator can access the repository using the
-   least-privileged mechanism available.
+2. Use a project with a short key (the demo uses `SECOPS`).
+3. Create a Bitbucket repository for the fixture (the demo uses
+   `defenders-demo-public`) with only synthetic code and test data.
+4. Optionally add a reviewed `.defenders/fix.sh` repair runner. It must read
+   the finding-file argument, edit only the worktree and leave a normal Git
+   diff. Without it, the Claude fixer writes the change.
+5. In **Jira settings → Apps → Defenders of the Codebase settings**, add a rule:
+   project key, repository URL and branch. No commit is entered; n8n resolves
+   the branch head.
+6. Create an issue that describes the bug, for example
+   `SQL injection: user id concatenated into the query in src/query.js`.
+7. Confirm that the n8n Bitbucket credential can read the repository.
 
-For the first run, use a public fixture repository if possible. This removes private-repository credential handling from the demo. Add private repository support only after the public flow works. The current Daytona command receives only the repository URL and commit SHA; it does not receive a GitHub token. A URL such as `https://github.com/example/project` is only a synthetic test value and cannot be cloned.
+n8n downloads the commit archive with its own Bitbucket credential, so private repositories work. The sandbox receives only the archive; it never receives a Bitbucket or Anthropic token.
 
 ## 5. Use the existing Forge template
 
@@ -207,26 +208,19 @@ Do not deploy until `forge lint` passes without unresolved errors.
 
 ### Current activation boundary
 
-The development path is now deployed, installed, published, and active. It is
-not a production path. The following safeguards remain before production use:
+The app is deployed to `development` (installed on the demo site) and to
+`production`. The full path, from the Jira issue panel through Forge, n8n,
+Daytona, the Claude fixer and the Bitbucket review branch to an
+approval-gated pull request, has run end to end on 21 December 2026 (see
+"Verified runs" at the end of this manual). Remaining care points:
 
-- create and attach the shared Header Auth credential to the three n8n webhook
-  nodes, then set the matching `N8N_WEBHOOK_SECRET` as an encrypted Forge
-  variable;
-- keep the encrypted `Daytona account` credential attached only to the four
-  installed Daytona community nodes and review provider request/cleanup
-  behavior after every credential rotation;
-- publish the fixture repository and record its immutable commit SHA in the
-  request; and
-- complete the live Forge-to-n8n HTTP test from the installed Jira app;
-- complete a live Bitbucket branch-commit and approval-gated pull-request test;
-- explicitly authorize any production activation separately.
+- keep the shared Header Auth credential on the three webhook nodes and the
+  matching encrypted `N8N_WEBHOOK_SECRET` in both Forge environments;
+- keep the encrypted `Daytona account` and Anthropic credentials attached only
+  to their nodes and re-test after every credential rotation;
+- back up the workflows before editing them.
 
-Until those gates are complete, do not describe the system as a completed
-production path. The Daytona sandbox path, coordinator matrix, and controlled
-Bitbucket branch/approval/pull-request path have passed manual smoke tests; the
-live Forge-to-n8n HTTP path still requires verification. Loom/ClickHouse
-remains optional and must not become a prerequisite for the patch evidence
+Loom/ClickHouse remains optional and is not a prerequisite for the evidence
 path.
 
 ## 6. Configure the n8n coordinator
@@ -250,7 +244,9 @@ The current development workflows perform these stages:
 
 1. Header-authenticated webhook receives the request.
 2. Code validation requires `cloudId`, `accountId`, Jira issue, repository,
-   pinned commit SHA, finding, deterministic `idempotencyKey`, and `requestId`.
+   a commit SHA or a branch, finding, deterministic `idempotencyKey`, and
+   `requestId`. When only a branch is sent, n8n resolves its head commit with
+   the Bitbucket credential and rejects the job if that fails.
 3. Valid requests are upserted into the n8n Data Table
    `Defenders of The Codebase Jobs` and return HTTP 202 with status
    `awaiting_provider_config`.
@@ -259,9 +255,9 @@ The current development workflows perform these stages:
 5. Status lookup is tenant-scoped and approval accepts only a job in
    `awaiting_approval`; approval creates a Bitbucket pull request but never
    merges or deploys code.
-6. The Daytona branch requires `.defenders/fix.sh`, a non-empty checksumed
-   patch, post-patch tests, and successful cleanup before it returns
-   `awaiting_approval`.
+6. The Daytona branch runs `.defenders/fix.sh` when present, otherwise the
+   Claude fixer, and requires a non-empty checksummed patch, post-patch tests
+   and successful cleanup before it returns `awaiting_approval`.
 7. For a Bitbucket repository, verified changed files are committed to a
    deterministic `defenders/<requestId>` source branch before approval; the
    destination defaults to `main` and can be overridden by the request.
@@ -352,9 +348,10 @@ Daytona community node for all four operations: create, sandbox get,
 the key in Forge, the repository, a Code node, or `$env` expressions.
 
 The command runs in a disposable `node:20-slim` sandbox and bootstraps the
-minimal `git`, `python3`, and CA-certificate packages before cloning the
-published repository at its pinned commit. It then runs the reviewed
-`.defenders/fix.sh`, captures the patch checksum and statistics, runs the
+minimal `git`, `python3`, and CA-certificate packages before unpacking the
+archive of the resolved commit. It then runs the reviewed `.defenders/fix.sh`
+or, when there is none, reproduces the failure and applies the Claude fix
+checked by n8n, captures the patch checksum and statistics, runs the
 repository tests, and deletes the sandbox.
 
 If the key was previously entered into an HTTP node header, revoke it in
@@ -430,18 +427,15 @@ In both cases:
 - never accept an approval request without checking the current user and run state;
 - keep source code and full logs out of Jira comments unless the user explicitly requests them.
 
-The Forge action should start a job and return immediately. Use a webhook or a single user-triggered refresh to retrieve status; do not implement a tight browser polling loop.
+The Forge action starts a job and returns immediately. The issue panel then refreshes the status every 10 seconds while the job is running, for at most 15 minutes, and stops as soon as the job finishes or waits for approval.
 
 ## 10. Run the local smoke test
 
-Use n8n's manual execution for the current ingress workflow before connecting
-Forge. Test one valid payload and one invalid payload. The valid path should
-complete with HTTP 202 and `awaiting_provider_config`; the invalid path should
-complete with HTTP 400 and a non-empty error list.
-
-This smoke test proves only the authenticated ingress and validation contract.
-It is not an end-to-end sandbox test until the provider credentials, dispatch,
-callback, evidence, cleanup, and approval stages have been added.
+Run `npm test` and `forge lint` in `codegeist-fixer/dotc-app`. Then start a
+job from the issue panel on a test issue and follow it in n8n's execution
+list. A valid request returns HTTP 202 with `awaiting_provider_config` and
+then moves to `awaiting_approval` or `failed`; an invalid one returns HTTP 400
+with a non-empty error list.
 
 ## 11. Deploy and install the Forge app
 
@@ -472,17 +466,19 @@ Verify separately that deployment succeeded and that installation succeeded. Ins
 
 Use this exact judge-friendly path:
 
-1. Open Jira issue `SAFE-1`.
-2. Start `Safe Fix` from the issue panel or Rovo Agent.
-3. Show that the app records the exact repository and commit.
-4. Start the sandbox job.
-5. Show the reproduction failure.
-6. Show the generated diff.
-7. Show passing tests and the security check result.
-8. Explain any unresolved uncertainty.
-9. Approve the proposed patch as the named human reviewer.
-10. Create a Bitbucket pull request; do not merge automatically.
-11. Reject a second run and show that no pull request is created.
+1. Show the settings rule: project, repository and branch only.
+2. Create a bug issue; the Jira Automation rule asks the Rovo agent to triage
+   it, and Rovo comments its verdict. (Or open the issue and press **Fix now**
+   in the Defenders panel.)
+3. Show the job starting on the branch head commit and the panel updating by
+   itself.
+4. Show the evidence: bug reproduced, fixer (Claude AI or script), tests after
+   fix, files changed, patch SHA-256, Bitbucket commit.
+5. Open the n8n execution and the review branch diff.
+6. Approve as the named human reviewer; the pull request opens and nothing is
+   merged.
+7. Optionally press **Run again** or **Reject** on another issue and show that
+   no pull request is created.
 
 The demo must exercise a real non-trivial path, not a hardcoded success response.
 
@@ -494,7 +490,7 @@ The demo must exercise a real non-trivial path, not a hardcoded success response
 - [ ] Coordinator checks site, user, issue, repository, and commit authorization.
 - [ ] Sandbox has a hard timeout and CPU/memory/disk limits.
 - [ ] Sandbox network is deny-by-default or hostname allowlisted.
-- [ ] Repository checkout is disposable and pinned to a commit.
+- [ ] Repository checkout is disposable and fixed to the resolved commit, which is recorded on the job.
 - [ ] Secrets are not copied into the sandbox filesystem.
 - [ ] Issue text, README files, source comments, and test output are treated as untrusted data, not agent instructions.
 - [ ] Logs redact source content and credentials.
@@ -511,7 +507,7 @@ For the hackathon:
 - Start with one sandbox per run.
 - Destroy or pause it immediately after evidence collection.
 - Use one fixture repository and bounded test commands.
-- Do not poll Forge every few seconds; use job status events or user-triggered refresh.
+- The panel polls only while a job is running (every 10 seconds, at most 15 minutes).
 - Keep Forge functions at the smallest practical memory and timeout.
 - Log identifiers and summaries, not complete source files or API responses.
 - Set provider spend limits before the public demo.
@@ -560,3 +556,18 @@ Forge has a monthly free allowance for common platform usage, but external coord
 8. Security, cost, and clean-install checks are completed.
 9. Record the end-to-end demo and prepare the submission.
 
+
+## Verified runs (21 December 2026)
+
+- **AI path, end to end.** Jira issue SECOPS-167, project rule pointing at
+  `defenders-demo-public` branch `ai-fixer-test` (the fixture without
+  `fix.sh`). "Fix now" in the issue panel → n8n resolved the branch head →
+  Daytona reproduced the failing test → Claude rewrote `src/query.js` as a
+  parameterized query (+6 −3) → fixture tests passed → review branch
+  `defenders/<requestId>` committed → `awaiting_approval` (n8n execution 292).
+  Approve in the panel opened pull request #1 on `defenders-demo-public`
+  (approval execution 295). Nothing was merged.
+- **Script path.** The SmartShelf repair profile on `smart-shelf-project`
+  reproduced the missing Docker Compose plugin, validated the standalone
+  fallback, built the solution and passed 9 unit and 9 integration tests
+  before reaching `awaiting_approval`.
