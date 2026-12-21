@@ -32,9 +32,14 @@ function App() {
     }
   }
 
-  async function refresh() {
+  async function refresh(prefill = false) {
     const result = await call('getJob');
-    if (result && !result.error) setData(result);
+    if (result && !result.error) {
+      setData(result);
+      if (prefill && result.defaults) {
+        setForm({ ...DEFAULTS, ...result.defaults, finding: result.defaults.finding || DEFAULTS.finding });
+      }
+    }
   }
 
   async function start() {
@@ -55,7 +60,7 @@ function App() {
     }
   }
 
-  useEffect(() => { refresh(); }, []);
+  useEffect(() => { refresh(true); }, []);
 
   const field = (name) => ({
     name,
@@ -81,7 +86,7 @@ function App() {
       )}
 
       <ButtonGroup>
-        <Button onClick={refresh} isDisabled={busy}>Refresh</Button>
+        <Button onClick={() => refresh()} isDisabled={busy}>Refresh</Button>
         {awaiting && <Button appearance="primary" onClick={() => decide('approve')} isDisabled={busy}>Approve</Button>}
         {awaiting && <Button appearance="warning" onClick={() => decide('reject')} isDisabled={busy}>Reject</Button>}
       </ButtonGroup>

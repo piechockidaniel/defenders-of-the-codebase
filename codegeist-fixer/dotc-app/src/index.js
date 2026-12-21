@@ -1,35 +1,39 @@
 import { createHash } from 'node:crypto';
 import { saveJob } from './jobStore.js';
+import { findRule } from './rules.js';
 
-// Only an explicit label addition on the demo ticket may start this runner.
-// Jira descriptions, comments, and labels cannot supply commands or choose a
-// repository, revision, or write destination. The event never grants approval.
-export async function onSmartShelfUpdate(event, context = {}) {
-  const site = '013253bc-e7f1-4cd3-af95-cea10aebc9a8';
+// A label added to a Jira issue can start a job only when a Jira admin has
+// configured a rule for that issue's project. The rule alone chooses the
+// repository and commit; issue text is passed only as the finding (plain
+// data) and can never choose a repository, revision, command or destination.
+// The event never grants approval.
+export async function onIssueLabelAdded(event, context = {}) {
   const cloudId = context.cloudId || context.installation?.contexts?.[0]?.cloudId
     || context.installContext?.split('/').pop();
   const issue = event?.issue;
-  if (cloudId !== site || event?.eventType !== 'avi:jira:updated:issue'
-    || event.selfGenerated || issue?.key !== 'SECOPS-166' || String(issue.id) !== '66401'
-    || !event.atlassianId) return;
+  if (!cloudId || event?.eventType !== 'avi:jira:updated:issue'
+    || event.selfGenerated || !issue?.key || !event.atlassianId) return;
 
-  const containsRun = (labels) => String(labels ?? '').split(/[\s,]+/).includes('defenders-run');
+  const projectKey = issue.fields?.project?.key || String(issue.key).split('-')[0];
+  const rule = await findRule(projectKey);
+  if (!rule) return;
+
+  const containsLabel = (labels) => String(labels ?? '').split(/[\s,]+/).includes(rule.triggerLabel);
   const added = event.changelog?.items?.some((change) =>
     (change.fieldId === 'labels' || change.field === 'labels')
-    && !containsRun(change.from ?? change.fromString)
-    && containsRun(change.to ?? change.toString));
+    && !containsLabel(change.from ?? change.fromString)
+    && containsLabel(change.to ?? change.toString));
   if (!added) return;
 
+  const summary = typeof issue.fields?.summary === 'string' ? issue.fields.summary.slice(0, 500) : '';
   const result = await startResolveJob({
     issueKey: issue.key,
-    repository: 'https://bitbucket.org/one-atlas-ovkw/smart-shelf-project.git',
-    commitSha: '3035438e1449ae340047dec1526fd4276b5dbdbe',
-    finding: 'Docker CLI missing Compose plugin. Reproduce the CLI failure, verify the standalone fallback and run both .NET test suites.',
-    severity: 'medium',
-    filePath: 'SmartShelfAI.slnx',
-    context: { jira: { issueKey: issue.key, issueId: String(issue.id), projectKey: 'SECOPS' } },
+    repository: rule.repository,
+    commitSha: rule.commitSha,
+    finding: rule.defaultFinding || summary || `Jira issue ${issue.key}`,
+    context: { jira: { issueKey: issue.key, issueId: String(issue.id ?? ''), projectKey } },
   }, { cloudId, accountId: event.atlassianId, jiraChange: String(event.changelog.id || event.timestamp) });
-  console.log('SECOPS-166', result);
+  console.log(issue.key, result);
   return result;
 }
 

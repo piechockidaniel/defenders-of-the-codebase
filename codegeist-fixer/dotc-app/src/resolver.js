@@ -1,6 +1,7 @@
 import ResolverModule from '@forge/resolver';
 import { approveResolveJob, getResolveJob, startResolveJob } from './index.js';
 import { loadJob, saveJob } from './jobStore.js';
+import { findRule } from './rules.js';
 
 // Works both under the Forge bundler and in plain Node ESM.
 const Resolver = ResolverModule.default ?? ResolverModule;
@@ -28,10 +29,15 @@ async function run(fn) {
 
 resolver.define('getJob', ({ context }) => run(async () => {
   const issue = issueFrom(context);
+  const projectKey = issue.projectKey || issue.key.split('-')[0];
+  const rule = await findRule(projectKey).catch(() => null);
+  const defaults = rule && {
+    repository: rule.repository, commitSha: rule.commitSha, finding: rule.defaultFinding || '',
+  };
   const job = await loadJob(issue.key);
-  if (!job?.jobId) return { issueKey: issue.key, job: null };
+  if (!job?.jobId) return { issueKey: issue.key, job: null, defaults };
   const statusText = await getResolveJob({ jobId: job.jobId }, context);
-  return { issueKey: issue.key, job, statusText };
+  return { issueKey: issue.key, job, statusText, defaults };
 }));
 
 resolver.define('startJob', ({ payload, context }) => run(async () => {
