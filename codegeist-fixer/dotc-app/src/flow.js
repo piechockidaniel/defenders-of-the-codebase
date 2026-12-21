@@ -119,7 +119,7 @@ export async function loadTriage(issueKey) {
  * Start a job for an issue from its project's rule. Used by the agent's
  * triage, the manual Rovo request and the panel's Fix now button.
  */
-export async function startFromRule({ issue, finding, context, source }) {
+export async function startFromRule({ issue, finding, context, source, rerun }) {
   const rule = await findRule(issue.projectKey);
   if (!rule) {
     const message = `Defenders: no repository is configured for project ${issue.projectKey}. A Jira admin can add one in Jira settings → Apps → Defenders of the Codebase settings.`;
@@ -145,7 +145,7 @@ export async function startFromRule({ issue, finding, context, source }) {
     commitSha,
     finding,
     context: { jira: { issueKey: issue.issueKey, issueId: issue.issueId, projectKey: issue.projectKey } },
-  }, context);
+  }, rerun ? { ...context, rerun } : context);
   const where = `${rule.repository}@${rule.branch}${commitSha ? ` (${commitSha.slice(0, 12)})` : ''}`;
   const message = `Defenders job ${jobId} started on ${where} (${source}). Awaiting sandbox verification; a human must approve before any pull request.`;
   await comment(issue.issueKey, message);
@@ -205,7 +205,7 @@ export async function getIssueContext(payload) {
 export async function refreshJob(issueKey, context) {
   const job = await loadJob(issueKey);
   if (!job?.jobId) return { job: null };
-  const { status, text } = await lookupJob({ jobId: job.jobId }, context);
+  const { status, text, evidence } = await lookupJob({ jobId: job.jobId }, context);
   if (status !== job.status) {
     const notes = {
       awaiting_approval: `Defenders: job ${job.jobId} verified the fix and is awaiting approval. ${text}`,
@@ -216,5 +216,5 @@ export async function refreshJob(issueKey, context) {
     if (notes[status]) await comment(issueKey, notes[status]);
     await saveJob(issueKey, { ...job, status });
   }
-  return { job: { ...job, status }, statusText: text };
+  return { job: { ...job, status }, statusText: text, evidence };
 }
